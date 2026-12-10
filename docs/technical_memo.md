@@ -6,149 +6,187 @@
 
 A college basketball coach makes two linked decisions every game. **Before the game**, the coach
 decides which five players fit the opponent and how to split 200 player-minutes across the roster.
-**During the game**, the plan breaks: players pick up fouls, get tired, or play more than planned,
-and the coach has to decide whom to substitute next. Today these choices are made by feel. That
-works for the starting five, but it is hard to weigh minutes limits, rest, role balance, foul
-trouble and the end of the game all at once.
+**During the game**, the plan breaks: players pick up fouls or play more than planned, and the coach
+has to decide whom to use next. These choices are usually made by feel, and it is hard to weigh
+minutes limits, rest, role balance, foul trouble and the end of the game all at once.
 
-Our app helps the coach (the decision maker) make both decisions. The coach enters scouting
-priorities for the opponent and roster restrictions, and gets back an optimal lineup, a full
-rotation plan, and a re-optimized plan after any in-game update. The coach can override any
-recommendation by locking, excluding, or editing what actually happened.
+We built the tool for Colorado's men's basketball staff, using real 2025-26 data for Colorado and
+five Big 12 opponents. The coach enters opponent priorities and roster restrictions, and gets back
+an optimal lineup, a full rotation plan, and a re-optimized plan after any in-game update. The coach
+can override any recommendation by locking or excluding players, editing ratings, or recording what
+actually happened.
 
-**Questions the app answers:** (1) Which five best fits this opponent, and how much does the
-answer depend on the opponent? (2) How should minutes be spread over the game, given caps, rest and
-roles? (3) After foul trouble, how should the rest of the game be re-planned, and what does it cost?
-(4) How much do optimization and look-ahead add over simple coaching rules?
+**Questions:** (1) Which five best fits a given opponent, and how different is it from the five
+the coach actually used most? (2) How should minutes be split over a game, given caps, rest and
+roles, and how does that compare with the coach's real minutes split? (3) After foul trouble, how
+should the rest of the game be re-planned, and what does it cost?
 
 ## 2. Data and assumptions
 
-All data are **synthetic**, by design: real scouting grades are private, and the guidelines allow
-motivated synthetic data. `data/roster.csv` contains 13 fictional players, which is a typical
-college roster. Each player has role flags (ball handler, wing, big), 1–5 grades on six attributes
-(shooting, shot creation, ball security, perimeter defense, interior defense, rebounding), and a
-minutes cap of 12–34. The grades are built to create realistic specialists: a scoring guard who
-defends poorly, a defensive guard who can't shoot, a rim-protecting center, a stretch forward.
-`data/opponents.csv` defines four opponent styles. Each has attribute weights w_a (0–5) and a
-"weakest-link" attribute, i.e. the skill the opponent attacks in your worst player.
+**Players:** box-score totals for Colorado's 2025-26 season (17-16, 33 games) from ESPN. We keep the
+11 players with at least 100 minutes. `scripts/build_data.py` reproducibly converts the stats into
+1–5 grades on six attributes. First, every rate is shrunk toward the team average (a prior of 200
+minutes, 30 three-point attempts, 20 free throws, 30 possessions), so low-minute players aren't
+graded on a handful of plays. Then the stats are combined and turned into a within-team percentile,
+with grade = round(1 + 4·percentile):
 
-Key assumptions: (i) the matchup score s_i = Σ_a w_a r_ia is an explainable **weighted scouting
-score**, not a prediction of points or win probability; (ii) contributions are additive across
-players, except for the weakest-link term; (iii) substitutions happen at the 10 NCAA media-timeout
-boundaries, so each stint is 4 minutes; (iv) the opponent's lineup is summarized by one profile per
-game.
+| Attribute | Box-score basis |
+|---|---|
+| Shooting | 50% shrunk 3P%, 30% 3PA per 40, 20% shrunk FT% |
+| Shot creation | 60% points per 40, 40% assists per 40 |
+| Ball security | shrunk turnover rate TO/(FGA + 0.44·FTA + TO), reversed |
+| Perimeter D | steals per 40 (weak proxy, see §7) |
+| Interior D | blocks per 40 |
+| Rebounding | rebounds per 40 |
+
+Roles come from position plus usage. Guards with ≥ 3 assists per 40 are handlers. Other guards, and
+forwards with ≥ 4 three-point attempts per 40, are wings. Centers, and forwards with ≥ 7.5 rebounds
+per 40, are bigs. A player's minutes cap is his 2025-26 minutes per game + 4 (at most 36).
+
+**Opponents:** 2025-26 team totals for Houston, Iowa State, Arizona, BYU and Texas Tech, plus a
+neutral "Big 12 average." Each weight says how much one of *our* attributes matters against that
+team. It is set from the opponent's style relative to the five-team average, using
+w = clip(3 + 1.5z, 1, 5):
+
+| Our attribute | Driven by opponent's |
+|---|---|
+| Perimeter D | three-point attempt share |
+| Interior D | free-throw rate and two-point attempt share |
+| Rebounding | offensive rebound rate |
+| Ball security | steals per game |
+| Shooting | blocks per game (beat rim protection from outside) |
+
+Shot creation is fixed at 3. The weakest-link attribute is the opponent's highest-weighted
+defensive need. For example, Texas Tech takes 48% of its shots from three, so perimeter D gets
+weight 5; Arizona takes only 27% from three, so interior D and rebounding get weight 5.
+
+**Assumptions:** (i) the score s_i = Σ_a w_a r_ia is an explainable **scouting score**, not a
+prediction of points or win probability; (ii) player value is additive except for the weakest-link
+term; (iii) substitutions happen at the 10 NCAA media-timeout boundaries (4-minute stints);
+(iv) each opponent is summarized by one season-level profile.
 
 ## 3. Mathematical formulation
 
-**Sets and parameters.** Players i ∈ I (|I| = 13); stints s ∈ S = {1,…,10} of L = 4 minutes;
-ratings r_ia; weights w_a; key attribute k with weight κ; role flags h_i, g_i, b_i (handler, wing,
+**Sets and parameters.** Players i ∈ I (|I| = 11); stints s ∈ S = {1,…,10} of L = 4 minutes;
+grades r_ia; weights w_a; key attribute k with weight κ; role flags h_i, g_i, b_i (handler, wing,
 big); role bounds H, G, B_min, B_max; minutes cap m̄_i; rest limit K; substitution penalty λ;
-stint weights ω_s (1.0, or the closing weight for the final two stints).
+stint weights ω_s (1.0, or 1.5 for the final two stints).
 
 **Model A: single lineup.** Decision: x_i = 1 if player i is in the five. Auxiliary: z = the
-lowest key-attribute rating on the floor.
+lowest key-attribute grade on the floor.
 
   max Σ_i s_i x_i + κ z
   s.t. Σ_i x_i = 5; Σ h_i x_i ≥ H; Σ g_i x_i ≥ G; B_min ≤ Σ b_i x_i ≤ B_max;
   z ≤ r_ik + 5(1 − x_i) ∀i; x_i = 0 (unavailable or excluded); x_i = 1 (locked); x_i ∈ {0,1}.
 
-Because the objective rewards z, z rises to the smallest r_ik among the chosen players. This is a
-linear max-min that makes the lineup more than a top-5 sort: one bad defender can't be hidden. Two
-alternatives are found by re-solving with no-good cuts Σ_{i∈L*} x_i ≤ 4.
+Because the objective rewards z, it rises to the smallest r_ik among the chosen players. This is a
+linear max-min, so the model can't hide one bad defender. Two alternatives are found by re-solving
+with no-good cuts Σ_{i∈L*} x_i ≤ 4.
 
-**Model B: rotation.** Decisions: x_is = 1 if player i is on the floor in stint s; y_is ≥ 0 counts
-a check-in; z_s = the weakest link in stint s.
+**Model B: rotation.** Decisions: x_is = 1 if player i plays stint s; y_is ≥ 0 counts check-ins;
+z_s = the weakest link in stint s.
 
   max Σ_s ω_s (Σ_i s_i x_is + κ z_s) − λ Σ_i Σ_{s∈S'} y_is
   s.t. Σ_i x_is = 5 and the role constraints, for every s
   z_s ≤ r_ik + 5(1 − x_is) ∀i,s
-  L Σ_s x_is ≤ m̄_i (and ≥ the minimum minutes, if set) ∀i
+  L Σ_s x_is ≤ m̄_i ∀i
   Σ_{t=s}^{s+K} x_it ≤ K for every window inside one half (rest; K = 3 means at most 12 straight minutes)
   y_is ≥ x_is − x_i,s−1 for s ∈ S' (all stints except the opening tip and the start of the second half)
   x_is ∈ {0,1}, 0 ≤ y_is ≤ 1.
 
-Since λ > 0 penalizes y, each y_is equals 1 exactly when player i checks in. ω_s > 1 at the end of
-the game makes the model save minutes so the best players can close.
+With λ > 0, each y_is equals 1 exactly when player i checks in. The closing weight ω_s > 1 makes
+the model save minutes so the best matchup five can finish the game.
 
-**Re-optimization.** At stint c, x_is is fixed to what actually happened for s < c, and the minutes
-cap becomes max(m̄_i, minutes already played). A foul-trouble policy adds x_is = 0 for future
-stints: 5 fouls means fouled out; 2+ fouls sits the rest of the first half; 4 fouls means available
-only for the last 8 minutes. These are coach-editable policies, not physical limits.
+**Re-optimization.** At stint c, x_is is fixed to what actually happened for s < c, and the cap
+becomes max(m̄_i, minutes already played). A coach-editable foul policy adds x_is = 0 for future
+stints: 5 fouls means out; 2+ fouls sits the rest of the first half; 4 fouls means available only
+for the last 8 minutes.
 
 ## 4. Implementation
 
-`model.py` builds both models in **gurobipy**. `app.py` (Streamlit) calls the backend on every
-input change, so nothing is hard-coded. The app shows solver status, objective and solve time
-next to every recommendation. If Gurobi returns INFEASIBLE, the app shows no plan. Instead it calls
-`computeIIS()` and lists the conflicting rules in plain English (e.g. "minimum ball handlers" plus
-four "unavailable" constraints). Model B has about 250 variables and 400 constraints, so it fits the
-free pip license and solves in well under a second.
+`model.py` builds both models in **gurobipy**. `app.py` (Streamlit) re-solves on every input
+change, so no results are hard-coded. Next to every recommendation the app shows solver status,
+objective, and solve time. If Gurobi returns INFEASIBLE, the app shows no plan; it calls
+`computeIIS()` and explains the conflicting rules (e.g. "minimum ball handlers" plus three
+"unavailable" constraints). Model B has about 210 variables and 350 constraints and solves in well
+under a second.
 
 ## 5. Verification
 
-1. **Exact benchmark:** Model A's optimum equals brute-force enumeration of all C(13,5) = 1,287
-   lineups (865 feasible) for all four opponents and with locks/exclusions. The app runs this
-   check live (tab ②).
+1. **Exact benchmark:** Model A's optimum equals brute-force enumeration of all C(11,5) = 462
+   lineups (265 feasible) for all six opponents, and with locks/exclusions. The app runs this check
+   live.
 2. **Independent rule checker:** `check_rotation()` re-checks every business rule without the
-   solver: five per stint, roles, caps, rest, availability, fouls, unchanged history. It is run on
-   every optimal, greedy, and re-optimized plan.
+   solver on every optimal, benchmark, and re-optimized plan.
 3. **Objective recomputation:** the plan's value, recomputed in plain Python, matches Gurobi's
-   objective exactly.
-4. **Property tests** (`tests/`, 8 tests): the optimum is never worse than the greedy benchmark;
-   substitutions never increase as λ increases (this follows from optimality); re-optimization
-   preserves history; deliberately infeasible inputs return INFEASIBLE with the right IIS.
-5. **Reasonableness:** against "Big & Physical" the model starts the rim protector and a big wing,
-   and gives the best pure shooter no minutes. That is a direct, explainable result of the
-   weights (shooting weight 2, interior defense weight 5), and it is exactly the kind of result
-   a coach should question by adjusting the weights.
+   objective.
+4. **Tests** (`tests/`, 9 tests): the optimum is never worse than either benchmark; substitutions
+   never increase as λ increases (this follows from optimality); re-optimization preserves history;
+   infeasible inputs return INFEASIBLE with the right IIS; `build_data.py` regenerates the exact
+   CSVs from the raw stats.
+5. **Reasonableness:** every optimal lineup includes Colorado's two leading scorers (Johnson,
+   Hargress). Against Arizona the model chooses rebounders (Dak, Michaeli); against Texas Tech it
+   chooses perimeter defenders (Holland) and sits Dak (perimeter grade 1). It also flags a proxy
+   problem: backup center Ifaola gets a perimeter-D grade of 5 because of his steal rate. A coach
+   would correct that in the ratings editor (§7).
 
 ## 6. Scenarios and results
 
-**S1: Does the opponent matter?** Model A gives three different optimal lineups for the four
-opponents. "Balanced" and "Pace & Space" share one. Scoring each optimal lineup against every
-opponent (tab ⑤) shows the cost of a one-size-fits-all lineup. Playing the Pace & Space/Balanced
-lineup against Big & Physical scores 238 vs. 262, 9% worse. The Pressure lineup does 13% worse.
-Against the **"best-talent five" benchmark** (the five highest total ratings, ignoring the
-opponent), the optimal lineup gains +4.0% (Big & Physical), +3.7% (Pace & Space), +4.5% (Pressure)
-and +0.4% (Balanced). Matchup-specific selection matters most against extreme opponents.
+**Benchmarks (current practice).** (a) The coach's **five most-used players** in 2025-26
+(Hargress, Johnson, Dak, Rancik, Sanders). (b) The coach's **actual minutes split**, rounded to
+stints, with Gurobi then finding the *best possible* arrangement of those minutes. Because the
+arrangement is already optimized, the gap measures only the value of re-allocating minutes. (c) A
+**greedy** coach: the best eligible five each stint, with no look-ahead.
 
-**S2: Optimal rotation vs. greedy coaching.** The greedy benchmark plays the best eligible five
-each stint with no look-ahead. The optimal rotation beats it for every opponent:
+**S1: Lineup by opponent.** All scores are in scouting-score units, so the gains reflect our
+weights, not proven wins.
 
-| Opponent | Optimal obj. | Greedy obj. | Gain | Subs (opt / greedy) |
+| Opponent | Optimal five | Optimal | Coach's top five | Gain |
 |---|---|---|---|---|
-| Big & Physical | 2742 | 2682 | +2.2% | 11 / 18 |
-| Pace & Space | 2976 | 2923 | +1.8% | 11 / 18 |
-| Full-Court Pressure | 2942 | 2877 | +2.3% | 12 / 17 |
-| Balanced | 2947 | 2894 | +1.8% | 12 / 18 |
+| Houston | Johnson, Hargress, Rancik, Dak, Inman | 307.0 | 281.5 | +9.1% |
+| Iowa State | same as Houston | 311.0 | 287.0 | +8.4% |
+| Arizona | Johnson, Hargress, Dak, Michaeli, Inman | 359.5 | 334.0 | +7.6% |
+| BYU | Johnson, Hargress, Rancik, Michaeli, Inman | 324.5 | 298.5 | +8.7% |
+| Texas Tech | Johnson, Hargress, Rancik, Michaeli, Holland | 250.0 | 220.0 | +13.6% |
 
-The gain comes from timing. Greedy spends its stars early and has to close with whoever is left,
-while the optimal plan schedules rest so the best matchup five is on the floor for the heavily
-weighted final 8 minutes. It also uses about 35% fewer substitutions.
+The consistent change is replacing Sanders, a 17.9-minute guard with low shooting and perimeter-D
+grades, with a better matchup fit. The opponent matters too: against Texas Tech, using the default
+(Houston) lineup scores 237 vs. 250 (−5%), and the Arizona lineup scores 228 (−9%).
 
-**S3: Continuity trade-off (λ).** Against Big & Physical, raising λ from 0 to 1 cuts
-substitutions from 21 to 12 with **no** loss in matchup value (2765). At λ = 8, substitutions fall
-to 10 for a loss of only 7 points (0.25%). Many substitutions add nothing, so a coach who values
-continuity gives up almost no matchup value.
+**S2: Rotation vs. the coach's minutes split.** The optimal plan beats the best arrangement of the
+coach's real minutes by +4.7% (Houston), +4.6% (Iowa State), +3.3% (Arizona), +3.9% (BYU), +6.3%
+(Texas Tech) and +4.1% (Big 12 average). Against Arizona the optimal plan cuts Sanders from 20 to 4
+minutes and Malone from 12 to 0. Those minutes go to Rancik (+8), Johnson, Dak, Holland, Kossaras,
+Michaeli and Inman (+4 each). The **greedy** coach can't finish a legal game against any opponent: by
+stint 9 it has used up the handlers' minutes and rest allowance. Look-ahead is needed for
+feasibility, not just for value.
 
-**S4: Foul trouble (live re-optimization).** At halftime the star guard has 4 fouls, so the policy
-keeps him out until the final 8 minutes. The pregame plan is now infeasible: it had him playing
-stints 6 and 8. Re-optimizing the second half scores 1497 vs. the original plan's 1503 (−0.4%),
-moves the defensive guard and backup point guard into his minutes, and keeps him in the closing
-five. A greedy re-plan from the same state scores 1472 (−2.1%).
+**S3: Continuity (λ).** Against Houston, raising λ from 0 to 1 cuts substitutions from 16 to 13
+with no loss in matchup value (3220). Above that the plan doesn't change, because 13 is the minimum
+the rest rule and minutes caps allow. Extra substitutions are free to remove.
 
-**Managerial takeaways.** (1) Tailor the lineup when the opponent has an extreme style; against
-balanced teams, your best players are close to optimal. (2) Plan rest with the ending in mind;
-look-ahead is worth about 2% of matchup value over "best available now." (3) Most substitutions
-are unnecessary; a moderate continuity penalty is close to free. (4) Foul trouble is cheap to
-absorb when you re-plan the whole remaining game instead of only the next substitution.
+**S4: Foul trouble.** Against Houston, Johnson has 4 fouls at halftime, so the policy keeps him out
+until the final 8 minutes. That makes the pregame plan invalid: it had him playing stints 6 and 8.
+Re-optimizing the second half costs 3.8% of the remaining-game value (1772 → 1704). The new plan
+keeps him in the closing five.
+
+**Managerial takeaways.** (1) Redistribute the 4th–5th starter minutes based on matchup. The data
+consistently prefer Inman, Michaeli or Holland over Sanders. (2) Tailor the lineup most against
+extreme styles (Texas Tech's threes, Arizona's size). (3) Plan rest with the ending in mind; a
+myopic "best five now" rule can't even complete the game. (4) Foul trouble is manageable when the
+whole remaining game is re-planned.
 
 ## 7. Limitations and future work
 
-The score reflects coaching priorities, not predicted points, so results are only as good as the
-grades and weights. Sensitivity sliders exist for this reason. The model assumes additive player
-value (no chemistry), one opponent profile per game, and fixed 4-minute stints. It ignores fatigue
-within a stint, the score margin, and end-of-game situations (fouling, timeouts). Next steps:
-reconstruct real lineups from play-by-play data; estimate opponent-adjusted ratings with
-regularized regression; add player-pair interaction terms (linearized products x_i x_j);
-use stochastic or robust versions for uncertain opponent lineups; and pilot with coaching staff.
+Grades are percentile proxies from box scores, and the objective is a scouting score, so gains are
+relative to our weights, not predicted points. Box scores measure perimeter defense poorly, since
+steals reward gambling. Sample sizes are small for bench players even after shrinkage. The model
+assumes additive value (no chemistry), one profile per opponent, and fixed 4-minute stints, and it
+ignores score, fatigue within a stint, and end-game tactics. **Next step (train/test):** fit the
+grades and weights on 2025-26 (training) and test whether recommended lineups outperform this season
+(2026-27, test) using lineup plus-minus from play-by-play data. Further steps: opponent-adjusted
+regularized ratings, player-pair interaction terms, and robust optimization over uncertain opponent
+lineups.
+
+**Sources.** ESPN team statistics pages, 2025-26 season (Colorado, Houston, Iowa State, Arizona,
+BYU, Texas Tech); URLs in `data/raw/SOURCES.md`.

@@ -88,7 +88,7 @@ if "base_roster" not in st.session_state:
     r.insert(1, "lock", False)
     r.insert(2, "exclude", False)
     r = r[["player", "available", "lock", "exclude", "position", "handler", "wing", "big", *M.ATTRS,
-           "min_minutes", "max_minutes"]]
+           "min_minutes", "max_minutes", "actual_mpg"]]
     st.session_state.base_roster = r
 
 with st.sidebar:
@@ -128,9 +128,9 @@ settings = M.RotationSettings(max_consecutive=max_consec, sub_penalty=lam,
                               closing_weight=closing, foul_policy=foul_policy)
 
 st.title("🏀 Lineup & Rotation Optimizer")
-st.caption("Decision support for a basketball coach: pick a matchup-specific lineup and plan a "
-           "40-minute rotation in ten 4-minute stints (between media timeouts). "
-           "Fictional roster; scores are weighted scouting scores, not predicted points.")
+st.caption("Decision support for Colorado's coaching staff: pick a matchup-specific lineup and plan a "
+           "40-minute rotation in ten 4-minute stints (between media timeouts), using 2025-26 data for "
+           "Colorado and five Big 12 opponents. Scores are weighted scouting scores, not predicted points.")
 
 tabs = st.tabs(["① Roster", "② Best lineup", "③ Rotation plan", "④ Game update", "⑤ Scenarios",
                 "ⓘ Model"])
@@ -138,14 +138,16 @@ tabs = st.tabs(["① Roster", "② Best lineup", "③ Rotation plan", "④ Game 
 # ------------------------------------------------------------------ ① roster
 with tabs[0]:
     st.subheader("Roster, availability and coach overrides")
-    st.caption("Edit any cell. Ratings are 1–5 scouting grades. Locks/excludes apply to the single "
-               "lineup; excludes and availability also apply to the rotation.")
+    st.caption("2025-26 Colorado men's basketball (players with 100+ minutes). Ratings are 1–5 grades derived "
+               "from public box-score stats (see scripts/build_data.py); edit any cell to apply your own "
+               "scouting judgment. Locks/excludes apply to the single lineup; excludes and availability "
+               "also apply to the rotation.")
     if st.button("Reset roster to defaults"):
         st.session_state.pop("roster_editor", None)
         st.rerun()
     roster = st.data_editor(
-        st.session_state.base_roster, key="roster_editor", hide_index=True, disabled=["player"],
-        use_container_width=True,
+        st.session_state.base_roster, key="roster_editor", hide_index=True, disabled=["player", "actual_mpg"],
+        width="stretch",
         column_config={
             "available": st.column_config.CheckboxColumn("Avail."),
             "lock": st.column_config.CheckboxColumn("Lock"),
@@ -156,11 +158,12 @@ with tabs[0]:
                for c in ("handler", "wing", "big")},
             "min_minutes": st.column_config.NumberColumn("Min min", min_value=0, max_value=40, step=4),
             "max_minutes": st.column_config.NumberColumn("Max min", min_value=0, max_value=40, step=1),
+            "actual_mpg": st.column_config.NumberColumn("2025-26 MPG", format="%.1f"),
         })
     roster = roster.copy()
     for c in ("available", "lock", "exclude"):
         roster[c] = roster[c].fillna(False).astype(bool)
-    for c in [*M.ATTRS, "handler", "wing", "big", "min_minutes", "max_minutes"]:
+    for c in [*M.ATTRS, "handler", "wing", "big", "min_minutes", "max_minutes", "actual_mpg"]:
         roster[c] = pd.to_numeric(roster[c], errors="coerce").fillna(0)
     locked = list(roster.loc[roster["lock"], "player"])
     excluded = list(roster.loc[roster["exclude"], "player"])
@@ -171,7 +174,7 @@ with tabs[0]:
     view[f"{M.ATTR_LABELS[key_attr]} (weakest-link)"] = roster[key_attr].values
     st.markdown(f"**Player matchup scores vs. {opp}**: sᵢ = Σₐ wₐ·rᵢₐ")
     st.dataframe(view.sort_values("Matchup score sᵢ", ascending=False), hide_index=True,
-                 use_container_width=True)
+                 width="stretch")
 
 # ------------------------------------------------------------- ② lineup
 with tabs[1]:
@@ -199,18 +202,18 @@ with tabs[1]:
                     "Pos": r["position"].values,
                     "sᵢ": scores[res.lineup].values,
                     M.ATTR_LABELS[key_attr]: r[key_attr].values}), hide_index=True,
-                    use_container_width=True)
+                    width="stretch")
 
         st.markdown("#### Why this lineup? Weighted contribution by attribute")
-        bench = M.best_talent_lineup(roster)
+        bench = M.coach_lineup(roster)
         rr = roster.set_index("player")
         contrib = pd.DataFrame({
             "Recommended": [weights[a] * rr.loc[best.lineup, a].sum() for a in M.ATTRS],
-            "Best-talent five (benchmark)": [weights[a] * rr.loc[bench, a].sum() for a in M.ATTRS],
+            "Coach's most-used five (2025-26)": [weights[a] * rr.loc[bench, a].sum() for a in M.ATTRS],
         }, index=[M.ATTR_LABELS[a] for a in M.ATTRS])
         st.bar_chart(contrib, stack=False)
 
-        st.markdown("#### Benchmark: \"play our five best players\"")
+        st.markdown("#### Benchmark: the coach's five most-used players in 2025-26")
         bval = M.lineup_value(bench, roster, mu)
         bviol = M.lineup_violations(bench, roster, rules, locked, excluded)
         b1, b2 = st.columns([2, 1])
@@ -228,7 +231,7 @@ with tabs[1]:
                      + ("**match ✅**" if match else "**MISMATCH ❌**"))
             show = enum.head(5).copy()
             show["lineup"] = show["lineup"].map(", ".join)
-            st.dataframe(show, hide_index=True, use_container_width=True)
+            st.dataframe(show, hide_index=True, width="stretch")
 
 # ------------------------------------------------------------ ③ rotation
 with tabs[2]:
@@ -246,10 +249,35 @@ with tabs[2]:
         c[3].metric("Substitutions", comp["substitutions"])
         c[4].metric("Solve time", f"{rot.runtime:.2f} s")
         caps = M._caps(roster.set_index("player"), settings, {})
-        st.dataframe(plan_styler(rot.plan, caps=caps), use_container_width=True, height=490)
+        st.dataframe(plan_styler(rot.plan, caps=caps), width="stretch", height=490)
         st.caption("● = on the floor. Columns are 4-minute stints (H1 20–16 = first half, 20:00 to 16:00).")
 
-        st.markdown("#### Benchmark: greedy coach (best available five each stint, no look-ahead)")
+        st.markdown("#### Benchmark 1: the coach's actual 2025-26 minutes split")
+        st.caption("Each player gets his real 2025-26 minutes per game (rounded to 4-minute stints); "
+                   "Gurobi then finds the BEST arrangement of those minutes. The gap below is therefore "
+                   "the value of re-allocating minutes, not of better substitution timing.")
+        targets = M.coach_minutes_stints(roster, settings, excluded)
+        cb = M.solve_rotation(roster, mu, rules, settings, excluded=excluded, fixed_stints=targets)
+        if not cb.ok:
+            st.warning(f"The coach's minutes split can't be arranged under your current rules ({cb.status}).")
+        else:
+            ccomp = M.rotation_objective(cb.plan, roster, mu, settings)
+            g = st.columns(3)
+            g[0].metric("Coach-minutes objective", f"{ccomp['objective']:.1f}",
+                        f"{ccomp['objective'] - rot.objective:+.1f} vs. optimal")
+            g[1].metric("Optimal gain", f"{100 * (rot.objective / ccomp['objective'] - 1):.1f}%")
+            g[2].metric("Coach-minutes substitutions", ccomp["substitutions"])
+            mins = pd.DataFrame({
+                "2025-26 actual MPG": roster.set_index("player")["actual_mpg"],
+                "Coach split (stints×4)": pd.Series({p: 4 * n for p, n in targets.items()}),
+                "Optimal minutes": rot.plan.sum(axis=1) * 4,
+            }).fillna(0)
+            mins["Change"] = mins["Optimal minutes"] - mins["Coach split (stints×4)"]
+            st.dataframe(mins.sort_values("Optimal minutes", ascending=False).style.format("{:.1f}")
+                         .map(lambda v: "color:#2e7d32" if v > 0 else ("color:#c62828" if v < 0 else ""),
+                              subset=["Change"]), width="stretch")
+
+        st.markdown("#### Benchmark 2: greedy coach (best available five each stint, no look-ahead)")
         if greedy.plan is None:
             st.warning(greedy.note)
         else:
@@ -263,11 +291,11 @@ with tabs[2]:
             g[2].markdown("**Greedy closing five:**<br>" + ", ".join(closers), unsafe_allow_html=True)
             st.markdown("**Optimal closing five:** " + ", ".join(rot.plan.index[rot.plan[N_STINTS] == 1]))
             with st.expander("Show greedy plan"):
-                st.dataframe(plan_styler(greedy.plan, caps=caps), use_container_width=True, height=490)
+                st.dataframe(plan_styler(greedy.plan, caps=caps), width="stretch", height=490)
 
         with st.expander("✅ Verification: independent rule checker & objective recomputation"):
             chk = M.check_rotation(rot.plan, roster, rules, settings, excluded=excluded)
-            st.dataframe(chk, hide_index=True, use_container_width=True)
+            st.dataframe(chk, hide_index=True, width="stretch")
             same = abs(comp["objective"] - rot.objective) < 1e-4
             st.write(f"Objective recomputed from the plan: **{comp['objective']:.2f}** vs. Gurobi "
                      f"**{rot.objective:.2f}** → " + ("match ✅" if same else "MISMATCH ❌"))
@@ -288,7 +316,7 @@ with tabs[3]:
         hist_df["fouls"] = 0
         sig = f"{cur}-{hash(tuple(rot.plan.values.flatten()))}"
         hist = st.data_editor(
-            hist_df, key=f"hist_{sig}", hide_index=True, disabled=["player"], use_container_width=True,
+            hist_df, key=f"hist_{sig}", hide_index=True, disabled=["player"], width="stretch",
             column_config={**{f"S{s}": st.column_config.CheckboxColumn(LABELS[s]) for s in range(1, cur)},
                            "fouls": st.column_config.NumberColumn("Fouls", min_value=0, max_value=5, step=1)})
         counts = {s: int(hist[f"S{s}"].fillna(False).astype(bool).sum()) for s in range(1, cur)}
@@ -326,7 +354,7 @@ with tabs[3]:
                 c[3].metric("Solve time", f"{new.runtime:.2f} s")
                 st.dataframe(plan_styler(new.plan, base=old, current=cur,
                                          caps=M._caps(roster.set_index("player"), settings, history)),
-                             use_container_width=True, height=490)
+                             width="stretch", height=490)
                 st.caption("Grey = already played. Orange = changed from the pregame plan.")
                 ochk = M.check_rotation(old, roster, rules, settings, excluded=excluded, history=history,
                                         current=cur, fouls=fouls)
@@ -340,7 +368,7 @@ with tabs[3]:
                 with st.expander("✅ Verification of the re-optimized plan"):
                     st.dataframe(M.check_rotation(new.plan, roster, rules, settings, excluded=excluded,
                                                   history=history, current=cur, fouls=fouls),
-                                 hide_index=True, use_container_width=True)
+                                 hide_index=True, width="stretch")
 
 # ------------------------------------------------------------ ⑤ scenarios
 with tabs[4]:
@@ -351,14 +379,14 @@ with tabs[4]:
                "one-size-fits-all lineup.")
     cross, bests = M.opponent_cross_table(roster, opponents, rules)
     st.dataframe(cross.style.format("{:.1f}").highlight_max(axis=0, color="#2e7d32"),
-                 use_container_width=True)
+                 width="stretch")
     st.dataframe(pd.DataFrame({"Opponent": list(bests),
                                "Optimal lineup": [", ".join(b.lineup) if b.ok else b.status
                                                   for b in bests.values()]}),
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
 
     st.markdown("##### B. Continuity vs. matchup value (substitution penalty λ)")
-    st.markdown("##### C. Optimal rotation vs. greedy benchmark for every opponent")
+    st.markdown("##### C. Optimal rotation vs. the coach's actual minutes and the greedy policy, every opponent")
     if st.button("Run scenarios B and C", type="primary"):
         rows = []
         for lv in [0, 1, 2, 4, 8, 16]:
@@ -376,24 +404,25 @@ with tabs[4]:
             w, k, kw = M.opponent_profile(opponents, name)
             m2 = M.Matchup(w, k, kw)
             o = M.solve_rotation(roster, m2, rules, settings, excluded=excluded)
+            cbm = M.solve_rotation(roster, m2, rules, settings, excluded=excluded,
+                                   fixed_stints=M.coach_minutes_stints(roster, settings, excluded))
             g = M.greedy_rotation(roster, m2, rules, settings, excluded=excluded)
             if o.ok:
-                gobj = g.objective if g.plan is not None else float("nan")
-                rows.append({"Opponent": name, "Optimal objective": round(o.objective, 1),
-                             "Greedy objective": round(gobj, 1),
-                             "Gain (%)": round(100 * (o.objective - gobj) / abs(gobj), 2),
-                             "Optimal subs": M.rotation_objective(o.plan, roster, m2, settings)["substitutions"],
-                             "Greedy subs": (M.rotation_objective(g.plan, roster, m2, settings)["substitutions"]
-                                             if g.plan is not None else None)})
+                cobj = cbm.objective if cbm.ok else float("nan")
+                rows.append({"Opponent": name, "Optimal": round(o.objective, 1),
+                             "Coach's minutes": round(cobj, 1),
+                             "Gain vs coach (%)": round(100 * (o.objective / cobj - 1), 1),
+                             "Greedy": (round(g.objective, 1) if g.plan is not None else g.note),
+                             "Optimal lineup (single)": ", ".join(M.solve_lineup(roster, m2, rules).lineup)})
         st.session_state.greedy_df = pd.DataFrame(rows)
     if "lam_df" in st.session_state:
         ld = st.session_state.lam_df
-        st.dataframe(ld, hide_index=True, use_container_width=True)
+        st.dataframe(ld, hide_index=True, width="stretch")
         st.line_chart(ld.set_index("λ")[["Substitutions"]])
         st.caption("Higher λ trades a little matchup value for far fewer substitutions; the coach picks "
                    "the point on this curve that fits their style.")
     if "greedy_df" in st.session_state:
-        st.dataframe(st.session_state.greedy_df, hide_index=True, use_container_width=True)
+        st.dataframe(st.session_state.greedy_df, hide_index=True, width="stretch")
 
 # ------------------------------------------------------------ ⓘ model
 with tabs[5]:

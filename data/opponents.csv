@@ -1,5 +1,7 @@
 opponent,description,shooting,creation,ball_security,perimeter_d,interior_d,rebounding,key_attribute,key_weight
-Big & Physical,Two traditional bigs; scores inside and crashes the offensive glass,2,2,2,1,5,5,interior_d,3
-Pace & Space,Five-out spacing; lots of threes and dribble drives,4,3,2,5,1,2,perimeter_d,3
-Full-Court Pressure,Presses for 40 minutes; forces turnovers,2,4,5,2,2,2,ball_security,3
-Balanced,No dominant tendency,3,3,3,3,3,3,ball_security,1
+Houston,"2025-26: 41% of FGA are threes, 38% OREB rate, 7.7 steals/g, 3.9 blocks/g",3.0,3.0,3.5,3.5,2.0,2.5,ball_security,3.0
+Iowa State,"2025-26: 39% of FGA are threes, 39% OREB rate, 9.0 steals/g, 2.7 blocks/g",1.0,3.0,5.0,3.0,3.0,3.0,ball_security,3.0
+Arizona,"2025-26: 27% of FGA are threes, 42% OREB rate, 7.8 steals/g, 4.2 blocks/g",4.0,3.0,3.5,1.0,5.0,5.0,interior_d,3.0
+BYU,"2025-26: 40% of FGA are threes, 38% OREB rate, 7.2 steals/g, 4.4 blocks/g",4.5,3.0,2.5,3.0,3.0,3.0,perimeter_d,3.0
+Texas Tech,"2025-26: 48% of FGA are threes, 35% OREB rate, 5.8 steals/g, 3.7 blocks/g",3.0,3.0,1.0,5.0,1.0,1.0,perimeter_d,3.0
+Big 12 average,Neutral weights; baseline for comparison,3.0,3.0,3.0,3.0,3.0,3.0,ball_security,1.0

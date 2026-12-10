@@ -276,12 +276,27 @@ def enumerate_lineups(roster, mu, rules, locked=(), excluded=()) -> pd.DataFrame
     return df.sort_values("value", ascending=False, ignore_index=True)
 
 
-def best_talent_lineup(roster) -> list:
-    """Benchmark 'current practice': the 5 available players with the highest total rating,
-    chosen without regard to opponent or roles."""
+def coach_lineup(roster) -> list:
+    """Benchmark 'current practice': the coach's five most-used available players in 2025-26
+    (highest actual minutes per game). Falls back to total rating if no minutes data."""
     r = roster[roster["available"].astype(bool)].copy()
-    r["total"] = r[ATTRS].sum(axis=1)
-    return list(r.sort_values(["total", "max_minutes"], ascending=False)["player"].head(5))
+    key = "actual_mpg" if "actual_mpg" in r else None
+    if key is None:
+        r["actual_mpg"] = r[ATTRS].sum(axis=1)
+    return list(r.sort_values("actual_mpg", ascending=False)["player"].head(5))
+
+
+def coach_minutes_stints(roster, st: "RotationSettings", excluded=()) -> dict:
+    """Coach's actual 2025-26 minutes distribution, rounded to whole stints (largest remainder)
+    so the team total is exactly 5 * n_stints."""
+    r = roster[roster["available"].astype(bool) & ~roster["player"].isin(list(excluded))]
+    mpg = r.set_index("player")["actual_mpg"].astype(float)
+    target = mpg / mpg.sum() * 5 * st.n_stints
+    base = target.astype(int)
+    left = 5 * st.n_stints - int(base.sum())
+    extra = (target - base).sort_values(ascending=False).index[:left]
+    base[extra] += 1
+    return base.to_dict()
 
 
 # ===================================================================== MODEL B
@@ -324,8 +339,9 @@ def foul_blocked(p: str, s: int, fouls: dict, st: RotationSettings) -> str | Non
 
 def solve_rotation(roster: pd.DataFrame, mu: Matchup, rules: RoleRules, st: RotationSettings,
                    excluded=(), history: dict | None = None, current: int = 1,
-                   fouls: dict | None = None) -> RotationResult:
-    """Model B.
+                   fouls: dict | None = None, fixed_stints: dict | None = None) -> RotationResult:
+    """Model B.  (fixed_stints: optional {player: n} forcing each player's number of stints,
+    used for the "coach's actual minutes" benchmark.)
 
     x[i,s] = 1 if player i is on the floor in stint s;  y[i,s] = 1 if i checks in at s.
 
@@ -364,7 +380,11 @@ def solve_rotation(roster: pd.DataFrame, mu: Matchup, rules: RoleRules, st: Rota
 
     for p in players:
         mins = gp.quicksum(st.stint_minutes * x[p, s] for s in S)
-        m.addConstr(mins <= caps[p], name=_n(f"max_minutes[{p}]"))
+        if fixed_stints is not None:
+            m.addConstr(gp.quicksum(x[p, s] for s in S) == int(fixed_stints.get(p, 0)),
+                        name=_n(f"coach_minutes[{p}]"))
+        else:
+            m.addConstr(mins <= caps[p], name=_n(f"max_minutes[{p}]"))
         if float(r.at[p, "min_minutes"]) > 0 and bool(r.at[p, "available"]) and p not in excluded:
             m.addConstr(mins >= float(r.at[p, "min_minutes"]), name=_n(f"min_minutes[{p}]"))
         for s in S:
