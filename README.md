@@ -1,146 +1,74 @@
-# Optimization-
+# Basketball Lineup & Rotation Optimizer
 
-# Basketball Lineup and Rotation Optimization
+MSBC 5680 Optimization Modeling — Team Project, **Track B (Optimization Decision-Support App)**
 
-A decision support app that helps basketball coaches select five-player lineups and plan substitutions based on the opponent, available players, and game situation.
+A Streamlit app that helps a basketball coach (1) choose a matchup-specific five-player lineup and
+(2) plan a full 40-minute rotation, then **re-optimize mid-game** after foul trouble or deviations
+from the plan. Every recommendation is computed live by Gurobi binary integer programs in `model.py`.
 
-An independent project inspired by how bad CU basketball is currently playing. Not affiliated with or endorsed by CU Athletics.
+An independent project inspired by CU basketball. Not affiliated with or endorsed by CU Athletics.
+All player data are fictional.
 
-## Project Goal
+## Quick start
 
-Allow a coach to enter scouting observations, adjust strategic priorities, and receive lineup and rotation recommendations with understandable explanations.
+```bash
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app.py                                     # opens http://localhost:8501
+python -m pytest -q                                      # verification tests (8)
+```
 
-The coach can:
-- Select an opponent and describe its strengths and weaknesses.
-- Set player availability, minutes limits, and role requirements.
-- Lock players into a lineup or exclude them.
-- Compare recommended lineups and their tradeoffs.
-- Update game conditions and request substitution recommendations.
-- Override any recommendation.
+`pip install gurobipy` includes a free size-limited license (≤2,000 variables/constraints), which
+is enough for this app (the rotation model has ~250 variables and ~400 constraints). A full
+academic license also works.
 
-## Current Stage
+## What the app does
 
-Planning and mathematical formulation. The first task is to define the inputs, objective, and constraints before expanding implementation.
-
-## Roadmap
-
-### Phase 1 — Define the Coaching Decision
-
-Specify the questions the app should answer:
-
-- Pregame: Which lineups fit this opponent, and how should player minutes be allocated?
-- During a game: Given the current five, opposing lineup, fouls, and minutes played, what substitution should we consider next?
-
-Start with manual game updates and a clearly defined planning horizon.
-
-**Deliverable:** Agreed inputs, outputs, and decision scope.
-
-### Phase 2 — Define Player and Opponent Inputs
-
-Create editable data templates covering:
-
-| Category | Example Inputs |
+| Tab | Purpose |
 |---|---|
-| Player attributes | Shooting, creation, ball security, perimeter defense, interior defense, rebounding |
-| Opponent characteristics | Size, pressure, shooting, offensive rebounding, interior scoring, likely lineups |
-| Coaching restrictions | Availability, minutes limits, rest requirements, player locks and exclusions |
-| Game conditions | Current five, opposing five, score, clock, fouls, minutes played |
+| ① Roster | Edit ratings, roles, availability, minutes caps; lock/exclude players |
+| ② Best lineup | Model A: optimal five + 2 alternatives, attribute breakdown, "best-talent" benchmark, enumeration check |
+| ③ Rotation plan | Model B: 10 stints × 4 min, minutes, substitutions, greedy benchmark, rule checker |
+| ④ Game update | Enter who actually played + fouls → re-optimize the rest of the game; changes highlighted |
+| ⑤ Scenarios | Opponent cross-evaluation, substitution-penalty (λ) trade-off, optimal vs. greedy for all opponents |
+| ⓘ Model | The formulation |
 
-Separate measured statistics from subjective scouting ratings. Define consistent rating scales with basketball input.
+Sidebar inputs: opponent profile, attribute weights, weakest-link attribute and weight, role
+rules, max consecutive stints, substitution penalty λ, closing-stint weight, foul policy.
 
-**Deliverable:** Data dictionary and fictional example inputs.
+Infeasible inputs (e.g. every ball handler unavailable) produce **no** recommendation; the app
+shows the solver status and the conflicting rules from Gurobi's Irreducible Infeasible Subset.
 
-### Phase 3 — Establish Matchup Scoring
+## Repository layout
 
-Translate scouting observations and coaching priorities into explicit attribute weights.
+```
+app.py              Streamlit interface (calls model.py on every change)
+model.py            Gurobi models, benchmarks, independent rule checker
+data/roster.csv     13 fictional players: roles, 1–5 ratings, minutes caps
+data/opponents.csv  4 opponent profiles: attribute weights, weakest-link attribute
+tests/              Verification tests (enumeration, rule checks, reoptimization)
+docs/               Technical memo, AI-use statement, demo script
+```
 
-Evaluate competing responses. For example, a large opponent could justify matching size or using a smaller lineup to create spacing.
+## Models (summary — full detail in `docs/technical_memo.md`)
 
-Initially, use an explainable weighted scouting score. This represents coaching preferences, not predicted points or win probability.
+**Model A (lineup):** `x_i ∈ {0,1}`. Maximize Σ s_i x_i + κ z, where s_i = Σ_a w_a r_ia is a
+weighted scouting score and z is the weakest on-floor rating in the opponent's key attribute.
+Constraints: exactly 5, role coverage, availability, locks/exclusions.
 
-**Deliverable:** Documented scoring assumptions and worked examples.
+**Model B (rotation):** `x_is`, `y_is ∈ {0,1}` for 13 players × 10 stints. Maximize
+Σ_s ω_s(Σ_i s_i x_is + κ z_s) − λ Σ y_is subject to 5 on the floor, roles every stint, minutes caps,
+rest (≤ K consecutive stints within a half), substitution linking, fixed history and foul policy
+when re-optimizing.
 
-### Phase 4 — Formulate Single-Lineup Optimization
+## Verification
 
-Use binary player-selection variables to choose exactly five players.
+* Model A optimum equals brute-force enumeration of all 1,287 lineups (every opponent; with locks).
+* Every rotation is re-checked by `check_rotation()`, which does not use the solver.
+* The objective is recomputed from the plan and compared with Gurobi's value.
+* The optimal rotation is never worse than the greedy benchmark; reoptimization preserves history.
 
-Include constraints for:
-- Player availability.
-- Required role coverage.
-- Coach locks and exclusions.
-- Any mandatory lineup characteristics.
+## Roadmap (future work)
 
-Distinguish hard requirements from preferences that can be traded against other benefits.
-
-Begin with a binary linear model. Enumerate feasible five-player combinations as an exact benchmark for validating the solver.
-
-**Deliverable:** Mathematical formulation and verified lineup recommendations.
-
-### Phase 5 — Extend to Rotations and Substitutions
-
-Use player-by-stint decisions in Gurobi to plan a sequence of lineups.
-
-Account for:
-- Remaining player minutes.
-- Consecutive playing time and required rest.
-- Role coverage in every stint.
-- Players entering and leaving.
-- A coaching preference for lineup continuity.
-
-Reoptimize after updates while preserving actual minutes played and existing play/rest history. Planned stint boundaries approximate legal substitution opportunities.
-
-**Deliverable:** Feasible rotation plan, player minutes totals, and substitution explanations.
-
-### Phase 6 — Build the Coach Interface
-
-Provide three main views:
-
-| View | Main Actions |
-|---|---|
-| Prepare matchup | Enter opponent observations and adjust priorities |
-| Manage roster | Set availability, minutes limits, and player selections |
-| Review recommendations | Compare lineups, inspect rotations, and update game conditions |
-
-Show alternatives, score differences, strengths, weaknesses, and the restrictions driving each recommendation.
-
-Explain conflicting requirements when no feasible lineup or rotation exists.
-
-**Deliverable:** Interactive prototype using fictional data and manual updates.
-
-### Phase 7 — Incorporate Verified Historical Data
-
-Select suitable data sources and document coverage and usage terms.
-
-Reconstruct lineups and possessions, reconcile player participation with recorded minutes, and document data quality.
-
-Keep private scouting, medical information, credentials, and restricted datasets out of the public repository.
-
-**Deliverable:** Reproducible data preparation and quality checks.
-
-### Phase 8 — Evaluate Predictive Models and Player Interactions
-
-Explore opponent-adjusted, regularized performance estimates.
-
-Add player-pair interactions through quadratic terms or their linear equivalents only when supported by evidence.
-
-Evaluate using:
-- Chronological training and testing.
-- Simple comparison baselines.
-- Sample sizes and uncertainty.
-- Sensitivity to changes in ratings and priorities.
-
-Historical replay cannot establish what would have happened with a lineup that was never played.
-
-**Deliverable:** Evidence of whether learned estimates improve on the initial scouting scores.
-
-### Phase 9 — Review With Basketball Staff
-
-Demonstrate historical scenarios, collect feedback and overrides, and revise assumptions.
-
-Confirm applicable bench technology and data policies before live use. Add automatic live feeds after manual operation is useful and reliable.
-
-**Deliverable:** Reviewed pilot and a decision on further development.
-
-## Immediate Next Step
-
-Agree on player rating definitions, opponent attributes, and mandatory coaching constraints before expanding implementation.
+Real data (play-by-play lineup reconstruction), opponent-adjusted learned player ratings,
+player-pair interaction terms, uncertainty in opponent lineups, and staff review. See the memo.

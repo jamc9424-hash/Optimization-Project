@@ -1,0 +1,5 @@
+opponent,description,shooting,creation,ball_security,perimeter_d,interior_d,rebounding,key_attribute,key_weight
+Big & Physical,Two traditional bigs; scores inside and crashes the offensive glass,2,2,2,1,5,5,interior_d,3
+Pace & Space,Five-out spacing; lots of threes and dribble drives,4,3,2,5,1,2,perimeter_d,3
+Full-Court Pressure,Presses for 40 minutes; forces turnovers,2,4,5,2,2,2,ball_security,3
+Balanced,No dominant tendency,3,3,3,3,3,3,ball_security,1

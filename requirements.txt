@@ -1,0 +1,5 @@
+gurobipy>=13,<14
+streamlit>=1.38
+pandas>=2.1
+numpy
+pytest

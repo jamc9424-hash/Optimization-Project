@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.lp
+*.ilp
+.streamlit/secrets.toml
+gurobi.log
