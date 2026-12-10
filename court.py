@@ -54,8 +54,8 @@ def court_svg(lineup, roles, subtitle="", values=None, highlight=None, width=460
           <rect x="{x - 42}" y="{y + 41}" width="84" height="19" rx="9" fill="{BLACK}" stroke="{GOLD}" stroke-width="1"/>
           <text x="{x}" y="{y + 55}" text-anchor="middle" font-size="11" fill="{GOLD}" font-weight="700">{escape(tag)}</text>
         </g>""")
-    return f"""
-<svg viewBox="0 0 500 500" width="{width}" xmlns="http://www.w3.org/2000/svg" style="max-width:100%;font-family:Helvetica,Arial,sans-serif">
+    svg = f"""
+<svg viewBox="0 0 500 500" xmlns="http://www.w3.org/2000/svg" style="width:{width}px;max-width:100%;height:auto;display:block;margin:0 auto;font-family:Helvetica,Arial,sans-serif">
   <defs>
     <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#e2b177"/><stop offset="1" stop-color="#c98f52"/>
@@ -74,7 +74,7 @@ def court_svg(lineup, roles, subtitle="", values=None, highlight=None, width=460
     <line x1="30" y1="0" x2="30" y2="104"/><line x1="470" y1="0" x2="470" y2="104"/>
     <path d="M30 104 A226 226 0 0 0 470 104"/>
     <path d="M220 470 A30 30 0 0 1 280 470"/>
-    <circle cx="250" cy="470" r="60"/>
+    <path d="M190 470 A60 60 0 0 1 310 470"/>
     <path d="M220 52 A30 30 0 0 0 280 52"/>
   </g>
   <line x1="220" y1="40" x2="280" y2="40" stroke="#ffffff" stroke-width="4"/>
@@ -84,3 +84,5 @@ def court_svg(lineup, roles, subtitle="", values=None, highlight=None, width=460
   <rect x="0" y="470" width="500" height="30" fill="{BLACK}"/>
   <text x="250" y="490" text-anchor="middle" font-size="14" fill="{GOLD}" font-weight="700">{escape(subtitle)}</text>
 </svg>"""
+    # one line, no indentation: Markdown would otherwise render indented lines as a code block
+    return " ".join(line.strip() for line in svg.splitlines() if line.strip())

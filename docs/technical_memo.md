@@ -104,8 +104,11 @@ for the last 8 minutes.
 
 ## 4. Implementation
 
-`model.py` builds both models in **gurobipy**. `app.py` (Streamlit) re-solves on every input
-change, so no results are hard-coded. Next to every recommendation the app shows solver status,
+`model.py` builds both models in **gurobipy**. `app.py` (Streamlit, CU black-and-gold theme)
+re-solves on every input change, so no results are hard-coded. Lineups are drawn on a half-court
+graphic where the coach can also build their own five and compare it with the optimum. Rotations
+appear as a stint-by-stint heatmap, alongside a chart of the coach's minutes vs. the optimal
+minutes. Next to every recommendation the app shows solver status,
 objective, and solve time. If Gurobi returns INFEASIBLE, the app shows no plan; it calls
 `computeIIS()` and explains the conflicting rules (e.g. "minimum ball handlers" plus three
 "unavailable" constraints). Model B has about 210 variables and 350 constraints and solves in well
