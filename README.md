@@ -30,7 +30,7 @@ To rebuild the model inputs from the raw stats: `python scripts/build_data.py`.
 | Tab | Purpose |
 |---|---|
 | ① Roster | Edit ratings, roles, availability, minutes caps; lock/exclude players |
-| ② Best lineup | Model A: optimal five + 2 alternatives, attribute breakdown, coach's most-used five benchmark, enumeration check |
+| ② Best lineup | Model A: optimal five on a CU-themed court, **pick-your-own-five** comparison, 2 alternatives, attribute breakdown, coach's most-used five benchmark, enumeration check |
 | ③ Rotation plan | Model B: 10 stints × 4 min; benchmarks: coach's actual 2025-26 minutes split and a greedy policy; rule checker |
 | ④ Game update | Enter who actually played + fouls → re-optimize the rest of the game; changes highlighted |
 | ⑤ Scenarios | Opponent cross-evaluation, substitution-penalty (λ) trade-off, optimal vs. coach's minutes for all opponents |
@@ -46,6 +46,9 @@ shows the solver status and the conflicting rules from Gurobi's Irreducible Infe
 
 ```
 app.py              Streamlit interface (calls model.py on every change)
+court.py            CU-themed half-court SVG used to display lineups
+.streamlit/         Black-and-gold app theme
+assets/             Optional: drop an official CU logo here as cu_logo.png (not included)
 model.py            Gurobi models, benchmarks, independent rule checker
 data/raw/           Raw 2025-26 ESPN box-score totals + SOURCES.md
 scripts/build_data.py  Converts raw stats → roster.csv and opponents.csv (reproducible)

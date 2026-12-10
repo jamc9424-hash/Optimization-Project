@@ -3,10 +3,13 @@
 Run:  streamlit run app.py
 All recommendations are computed live by the Gurobi models in model.py.
 """
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
 import model as M
+from court import court_svg, GOLD, LGRAY
 
 st.set_page_config(page_title="Lineup & Rotation Optimizer", page_icon="🏀", layout="wide")
 
@@ -66,11 +69,12 @@ def plan_styler(plan: pd.DataFrame, base: pd.DataFrame | None = None, current: i
         for s in plan.columns:
             on = plan.at[p, s] == 1
             if s < current:
-                css.at[p, s] = "background-color:#cfcfcf;color:#444" if on else "background-color:#efefef"
+                css.at[p, s] = "background-color:#565A5C;color:#f2f2f2" if on else "background-color:#2a2a2a"
             elif base is not None and base.at[p, s] != plan.at[p, s]:
-                css.at[p, s] = "background-color:#e8743b;color:white" if on else "background-color:#fbd9c4"
+                css.at[p, s] = ("background-color:#ffffff;color:#000;font-weight:700;border:2px solid #CFB87C"
+                               if on else "background-color:#5a1f1f;color:#f2f2f2")
             elif on:
-                css.at[p, s] = "background-color:#1f5fa8;color:white"
+                css.at[p, s] = "background-color:#CFB87C;color:#000;font-weight:700"
     disp.columns = [LABELS[s] for s in plan.columns]
     css.columns = disp.columns
     disp["Minutes"] = (plan.sum(axis=1) * 4).astype(int)
@@ -127,10 +131,41 @@ rules = M.RoleRules(int(min_h), int(min_w), int(min_b), int(max_b))
 settings = M.RotationSettings(max_consecutive=max_consec, sub_penalty=lam,
                               closing_weight=closing, foul_policy=foul_policy)
 
-st.title("🏀 Lineup & Rotation Optimizer")
-st.caption("Decision support for Colorado's coaching staff: pick a matchup-specific lineup and plan a "
-           "40-minute rotation in ten 4-minute stints (between media timeouts), using 2025-26 data for "
-           "Colorado and five Big 12 opponents. Scores are weighted scouting scores, not predicted points.")
+LOGO = Path(__file__).parent / "assets" / "cu_logo.png"
+if LOGO.exists():
+    st.logo(str(LOGO))
+st.markdown("""
+<style>
+  .cu-banner {background:#000;border-bottom:4px solid #CFB87C;border-radius:10px;padding:18px 24px;
+              margin-bottom:10px;display:flex;align-items:center;gap:18px}
+  .cu-banner h1 {color:#CFB87C;margin:0;font-size:2.0rem;letter-spacing:.5px}
+  .cu-banner p {color:#d9d9d9;margin:4px 0 0 0;font-size:.95rem}
+  div[data-testid="stMetricValue"] {color:#CFB87C}
+  .stTabs [aria-selected="true"] {color:#CFB87C !important}
+</style>""", unsafe_allow_html=True)
+hc1, hc2 = st.columns([1, 9]) if LOGO.exists() else (None, st.container())
+if hc1 is not None:
+    hc1.image(str(LOGO), width=90)
+hc2.markdown(f"""<div class="cu-banner"><div>
+  <h1>🏀 Buffs Lineup &amp; Rotation Optimizer</h1>
+  <p>Matchup-specific lineups and 40-minute rotations for Colorado men's basketball · 2025-26 data ·
+  Gurobi-optimized · opponent: <b style="color:#CFB87C">{opp}</b></p></div></div>""", unsafe_allow_html=True)
+
+with st.expander("📋 How to use this app", expanded=False):
+    st.markdown("""
+1. **Sidebar → pick the opponent.** Its attribute weights come from the opponent's 2025-26 stats; drag the
+   sliders to apply your own scouting priorities. Set role rules and rotation preferences below them.
+2. **① Roster:** mark injured players unavailable, lock/exclude players, or edit any grade.
+3. **② Best lineup:** the optimal five appears on the court. **Pick your own five** on the right to see
+   how it compares and whether it breaks any rule.
+4. **③ Rotation plan:** the full 40-minute plan (ten 4-minute stints), compared with the coach's real
+   2025-26 minutes split.
+5. **④ Game update:** at any media timeout, tick who actually played, enter fouls, and the rest of the
+   game is re-optimized (changes highlighted).
+6. **⑤ Scenarios:** compare opponents, continuity settings, and benchmarks.
+
+Every number is recomputed by Gurobi when you change an input. Scores are weighted scouting scores
+(higher = better fit for this opponent), not predicted points.""")
 
 tabs = st.tabs(["① Roster", "② Best lineup", "③ Rotation plan", "④ Game update", "⑤ Scenarios",
                 "ⓘ Model"])
@@ -173,8 +208,9 @@ with tabs[0]:
     view["Matchup score sᵢ"] = scores.values
     view[f"{M.ATTR_LABELS[key_attr]} (weakest-link)"] = roster[key_attr].values
     st.markdown(f"**Player matchup scores vs. {opp}**: sᵢ = Σₐ wₐ·rᵢₐ")
-    st.dataframe(view.sort_values("Matchup score sᵢ", ascending=False), hide_index=True,
-                 width="stretch")
+    st.dataframe(view.sort_values("Matchup score sᵢ", ascending=False), hide_index=True, width="stretch",
+                 column_config={"Matchup score sᵢ": st.column_config.ProgressColumn(
+                     "Matchup score sᵢ", format="%.1f", min_value=0, max_value=float(max(scores.max(), 1)))})
 
 # ------------------------------------------------------------- ② lineup
 with tabs[1]:
@@ -190,6 +226,42 @@ with tabs[1]:
         c[2].metric(f"Weakest {M.ATTR_LABELS[key_attr]}", f"{best.key_min:.0f}")
         c[3].metric("Solve time", f"{best.runtime * 1000:.0f} ms")
 
+        roles = {r.player: {"handler": int(r.handler), "wing": int(r.wing), "big": int(r.big)}
+                 for r in roster.itertuples()}
+        bench = M.coach_lineup(roster)
+        left, right = st.columns(2, gap="large")
+        with left:
+            st.markdown("##### 🥇 Optimal five")
+            st.markdown(court_svg(best.lineup, roles, f"Optimal vs {opp} · score {best.objective:.1f}",
+                                  values={p: f"{scores[p]:.0f}" for p in best.lineup},
+                                  highlight=[p for p in best.lineup if p not in bench]),
+                        unsafe_allow_html=True)
+            st.caption("Tag = floor spot · player matchup score sᵢ. White ring = not in the coach's "
+                       "most-used 2025-26 five.")
+        with right:
+            st.markdown("##### 🏀 Pick your own five")
+            pick = st.multiselect("Choose 5 players (starts as the coach's most-used five in 2025-26)",
+                                  options=list(roster["player"]), default=bench, max_selections=5,
+                                  key="pick5")
+            if len(pick) == 5:
+                pval = M.lineup_value(pick, roster, mu)
+                pviol = M.lineup_violations(pick, roster, rules, locked, excluded)
+                st.markdown(court_svg(pick, roles, f"Your five · score {pval:.1f} "
+                                      f"({pval - best.objective:+.1f} vs optimal)",
+                                      values={p: f"{scores[p]:.0f}" for p in pick}),
+                            unsafe_allow_html=True)
+                if pviol:
+                    st.warning("Your five breaks a rule: " + "; ".join(pviol))
+                elif pval >= best.objective - 1e-6:
+                    st.success("Your five is optimal for this matchup. 🏆")
+                else:
+                    st.info(f"Your five scores {100 * (1 - pval / best.objective):.1f}% below the optimal five. "
+                            f"Players the model would swap in: "
+                            f"{', '.join(p for p in best.lineup if p not in pick)}.")
+            else:
+                st.info(f"Select {5 - len(pick)} more player(s) to see your five on the court.")
+
+        st.markdown("#### Top 3 lineups")
         cols = st.columns(len(tops))
         for i, (col, res) in enumerate(zip(cols, tops)):
             with col:
@@ -204,23 +276,18 @@ with tabs[1]:
                     M.ATTR_LABELS[key_attr]: r[key_attr].values}), hide_index=True,
                     width="stretch")
 
+        compare = pick if len(pick) == 5 else bench
         st.markdown("#### Why this lineup? Weighted contribution by attribute")
-        bench = M.coach_lineup(roster)
         rr = roster.set_index("player")
         contrib = pd.DataFrame({
-            "Recommended": [weights[a] * rr.loc[best.lineup, a].sum() for a in M.ATTRS],
-            "Coach's most-used five (2025-26)": [weights[a] * rr.loc[bench, a].sum() for a in M.ATTRS],
+            "Optimal five": [weights[a] * rr.loc[best.lineup, a].sum() for a in M.ATTRS],
+            "Your five": [weights[a] * rr.loc[compare, a].sum() for a in M.ATTRS],
         }, index=[M.ATTR_LABELS[a] for a in M.ATTRS])
-        st.bar_chart(contrib, stack=False)
+        st.bar_chart(contrib, stack=False, color=[GOLD, LGRAY])
 
-        st.markdown("#### Benchmark: the coach's five most-used players in 2025-26")
         bval = M.lineup_value(bench, roster, mu)
-        bviol = M.lineup_violations(bench, roster, rules, locked, excluded)
-        b1, b2 = st.columns([2, 1])
-        b1.write(", ".join(bench))
-        b2.metric("Benchmark objective", f"{bval:.1f}", f"{bval - best.objective:+.1f} vs. optimal")
-        if bviol:
-            st.warning("Benchmark lineup breaks your rules: " + "; ".join(bviol))
+        st.caption(f"Benchmark — coach's most-used five in 2025-26 ({', '.join(bench)}): score {bval:.1f} "
+                   f"({100 * (best.objective / bval - 1):+.1f}% for the optimal five).")
 
         with st.expander("✅ Verification: brute-force enumeration of every 5-player lineup"):
             enum = M.enumerate_lineups(roster, mu, rules, locked, excluded)
@@ -250,7 +317,18 @@ with tabs[2]:
         c[4].metric("Solve time", f"{rot.runtime:.2f} s")
         caps = M._caps(roster.set_index("player"), settings, {})
         st.dataframe(plan_styler(rot.plan, caps=caps), width="stretch", height=490)
-        st.caption("● = on the floor. Columns are 4-minute stints (H1 20–16 = first half, 20:00 to 16:00).")
+        st.caption("Gold ● = on the floor. Columns are 4-minute stints (H1 20–16 = first half, 20:00 to 16:00).")
+        rroles = {r.player: {"handler": int(r.handler), "wing": int(r.wing), "big": int(r.big)}
+                  for r in roster.itertuples()}
+        k1, k2 = st.columns(2, gap="large")
+        with k1:
+            st.markdown("##### Starting five (stint 1)")
+            st.markdown(court_svg(list(rot.plan.index[rot.plan[1] == 1]), rroles, "Opening tip", width=380),
+                        unsafe_allow_html=True)
+        with k2:
+            st.markdown(f"##### Closing five (last 4 minutes, weight ×{closing:g})")
+            st.markdown(court_svg(list(rot.plan.index[rot.plan[N_STINTS] == 1]), rroles, "Crunch time",
+                                  width=380), unsafe_allow_html=True)
 
         st.markdown("#### Benchmark 1: the coach's actual 2025-26 minutes split")
         st.caption("Each player gets his real 2025-26 minutes per game (rounded to 4-minute stints); "
@@ -355,7 +433,7 @@ with tabs[3]:
                 st.dataframe(plan_styler(new.plan, base=old, current=cur,
                                          caps=M._caps(roster.set_index("player"), settings, history)),
                              width="stretch", height=490)
-                st.caption("Grey = already played. Orange = changed from the pregame plan.")
+                st.caption("Gray = already played. White (gold border) = newly on the floor vs. the pregame plan; dark red = taken off.")
                 ochk = M.check_rotation(old, roster, rules, settings, excluded=excluded, history=history,
                                         current=cur, fouls=fouls)
                 broken = ochk[~ochk["passed"]]
@@ -378,7 +456,7 @@ with tabs[4]:
                "Diagonal = best achievable; the gap below the column maximum is the cost of using a "
                "one-size-fits-all lineup.")
     cross, bests = M.opponent_cross_table(roster, opponents, rules)
-    st.dataframe(cross.style.format("{:.1f}").highlight_max(axis=0, color="#2e7d32"),
+    st.dataframe(cross.style.format("{:.1f}").highlight_max(axis=0, props="background-color:#CFB87C;color:#000;font-weight:700"),
                  width="stretch")
     st.dataframe(pd.DataFrame({"Opponent": list(bests),
                                "Optimal lineup": [", ".join(b.lineup) if b.ok else b.status
@@ -418,7 +496,7 @@ with tabs[4]:
     if "lam_df" in st.session_state:
         ld = st.session_state.lam_df
         st.dataframe(ld, hide_index=True, width="stretch")
-        st.line_chart(ld.set_index("λ")[["Substitutions"]])
+        st.line_chart(ld.set_index("λ")[["Substitutions"]], color=GOLD)
         st.caption("Higher λ trades a little matchup value for far fewer substitutions; the coach picks "
                    "the point on this curve that fits their style.")
     if "greedy_df" in st.session_state:
